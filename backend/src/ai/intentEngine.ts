@@ -331,29 +331,103 @@ export function parseCommandLocally(
     };
   }
 
-  // 7. Close approved application (ALWAYS requires explicit confirmation)
-  const isCloseIntent = /\b(close|quit|exit|terminate|kill|bandh\s+chey\w*|close\s+chey\w*)\b/i.test(cleaned);
+  // 7. Close website / browser tab OR close Windows application
+  const isCloseIntent = /\b(close|closed|quit|exit|terminate|kill|bandh|band\s+karo|close\s+chey\w*|aapu)\b/i.test(cleaned);
   const matchedApp = matchApp(cleaned, apps);
 
-  if (isCloseIntent && matchedApp) {
-    return {
-      detectedLanguage,
-      intent: 'close_application',
-      actionType: 'close_app',
-      target: matchedApp.app_key,
-      parameters: {
-        appKey: matchedApp.app_key,
-        displayName: matchedApp.display_name,
-        processName: matchedApp.process_name,
-      },
-      requiresConfirmation: true,
-      confirmationReason: `Closing ${matchedApp.display_name} may discard unsaved work. Please confirm.`,
-      assistantReply:
-        responseLang === 'en'
-          ? `Please confirm if you want me to close ${matchedApp.display_name}.`
-          : `${matchedApp.display_name} close cheyamantara? Dayachesi confirm cheyandi.`,
-      confidence: 0.95,
-    };
+  if (isCloseIntent) {
+    // Extract close target first so we can check whether it is a website/tab or a desktop app
+    const closePrefix = cleaned.match(/^(?:please\s+)?(?:close|closed|quit|exit|terminate|kill|bandh\s+karo|band\s+karo)\s+(.+)$/i);
+    const closeSuffix = cleaned.match(/^(.+?)\s+(?:close\s+chey\w*|bandh\s+chey\w*|bandh\s+karo|band\s+karo|close|closed|quit|exit|aapu)$/i);
+    const extractedCloseTarget = (closePrefix?.[1] || closeSuffix?.[1] || '')
+      .replace(/\s+(?:app|application|window|website|site|tab|please)$/i, '')
+      .trim();
+
+    const closeSite =
+      (extractedCloseTarget ? matchSite(extractedCloseTarget, sites) : undefined) ||
+      (extractedCloseTarget ? matchKnownWebsite(extractedCloseTarget) : undefined);
+
+    if (closeSite) {
+      const siteKey = 'site_key' in closeSite ? closeSite.site_key : closeSite.key;
+      const displayName = 'display_name' in closeSite ? closeSite.display_name : closeSite.displayName;
+      return {
+        detectedLanguage,
+        intent: 'close_website',
+        actionType: 'close_website',
+        target: siteKey,
+        parameters: {
+          siteKey,
+          displayName,
+          url: closeSite.url,
+        },
+        requiresConfirmation: false,
+        assistantReply:
+          responseLang === 'en'
+            ? `Closing ${displayName}.`
+            : `${displayName} close chestunnanu.`,
+        confidence: 0.96,
+      };
+    }
+
+    if (/^(browser|all\s+tabs|current\s+tab|tab)$/i.test(extractedCloseTarget)) {
+      return {
+        detectedLanguage,
+        intent: 'close_website',
+        actionType: 'close_website',
+        target: 'browser',
+        parameters: {
+          siteKey: 'browser',
+          displayName: 'Browser',
+          url: '',
+        },
+        requiresConfirmation: false,
+        assistantReply:
+          responseLang === 'en' ? 'Closing the JARVIS browser.' : 'Browser close chestunnanu.',
+        confidence: 0.95,
+      };
+    }
+
+    if (matchedApp) {
+      return {
+        detectedLanguage,
+        intent: 'close_application',
+        actionType: 'close_app',
+        target: matchedApp.app_key,
+        parameters: {
+          appKey: matchedApp.app_key,
+          displayName: matchedApp.display_name,
+          processName: matchedApp.process_name,
+        },
+        requiresConfirmation: true,
+        confirmationReason: `Closing ${matchedApp.display_name} may discard unsaved work. Please confirm.`,
+        assistantReply:
+          responseLang === 'en'
+            ? `Please confirm if you want me to close ${matchedApp.display_name}.`
+            : `${matchedApp.display_name} close cheyamantara? Dayachesi confirm cheyandi.`,
+        confidence: 0.95,
+      };
+    }
+
+    if (extractedCloseTarget) {
+      return {
+        detectedLanguage,
+        intent: 'close_application',
+        actionType: 'close_app',
+        target: extractedCloseTarget,
+        parameters: {
+          appKey: extractedCloseTarget.toLowerCase().replace(/\s+/g, '_'),
+          displayName: extractedCloseTarget,
+          query: extractedCloseTarget,
+        },
+        requiresConfirmation: true,
+        confirmationReason: `Closing ${extractedCloseTarget} may discard unsaved work. Please confirm.`,
+        assistantReply:
+          responseLang === 'en'
+            ? `Please confirm if you want me to close ${extractedCloseTarget}.`
+            : `${extractedCloseTarget} close cheyamantara? Dayachesi confirm cheyandi.`,
+        confidence: 0.93,
+      };
+    }
   }
 
 function extractUniversalLaunchTarget(cleaned: string): string | null {

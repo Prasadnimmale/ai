@@ -15,6 +15,7 @@ export type ActionType =
   | 'chat_response'
   | 'system_info'
   | 'open_website'
+  | 'close_website'
   | 'search_website'
   | 'browser_read_page'
   | 'launch_app'

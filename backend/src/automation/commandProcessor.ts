@@ -162,12 +162,28 @@ function validateAndEnrichPlan(
 ): { allowed: boolean; error?: string; enrichedParams: Record<string, unknown> } {
   const params = { ...(plan.parameters || {}) };
 
-  if (plan.actionType === 'open_website' || plan.actionType === 'search_website' || plan.actionType === 'browser_read_page') {
+  if (
+    plan.actionType === 'open_website' ||
+    plan.actionType === 'close_website' ||
+    plan.actionType === 'search_website' ||
+    plan.actionType === 'browser_read_page'
+  ) {
     if (!settings.allow_browser_automation) {
       return {
         allowed: false,
         error: 'Browser automation is currently disabled in your Settings.',
         enrichedParams: params,
+      };
+    }
+
+    if (plan.actionType === 'close_website') {
+      return {
+        allowed: true,
+        enrichedParams: {
+          ...params,
+          siteKey: String(params.siteKey || plan.target || 'browser'),
+          displayName: String(params.displayName || plan.target || 'Website'),
+        },
       };
     }
 
@@ -255,25 +271,40 @@ function validateAndEnrichPlan(
 
     const appKey = String(params.appKey || plan.target || '').toLowerCase();
     const app = apps.find((a) => a.app_key.toLowerCase() === appKey && Boolean(a.is_enabled));
-    if (!app) {
+    if (app) {
       return {
-        allowed: false,
-        error: `Application "${appKey || 'unknown'}" is not in your enabled Approved Applications allowlist.`,
-        enrichedParams: params,
+        allowed: true,
+        enrichedParams: {
+          ...params,
+          appKey: app.app_key,
+          displayName: app.display_name,
+          executablePath: app.executable_path,
+          launchArgs: app.launch_args,
+          processName: app.process_name,
+          category: app.category,
+        },
       };
     }
 
+    // For universal close_app (e.g. "Close Chrome", "Close MySQL Workbench"), allow desktop agent to resolve safe non-system process
+    if (plan.actionType === 'close_app') {
+      const targetName = String(params.displayName || params.query || plan.target || '').trim();
+      if (targetName && !/[;&|`$<>]/.test(targetName)) {
+        return {
+          allowed: true,
+          enrichedParams: {
+            ...params,
+            displayName: targetName,
+            query: targetName,
+          },
+        };
+      }
+    }
+
     return {
-      allowed: true,
-      enrichedParams: {
-        ...params,
-        appKey: app.app_key,
-        displayName: app.display_name,
-        executablePath: app.executable_path,
-        launchArgs: app.launch_args,
-        processName: app.process_name,
-        category: app.category,
-      },
+      allowed: false,
+      error: `Application "${appKey || 'unknown'}" is not in your enabled Approved Applications allowlist.`,
+      enrichedParams: params,
     };
   }
 
@@ -429,6 +460,45 @@ export async function processUserMessage(params: {
     input_mode: inputMode,
   });
   await pool.execute(userMsgIns.sql, userMsgIns.values);
+
+  // Check if user is confirming or rejecting a pending confirmation via natural language ("yes", "confirm", "yes confirm to close VS code", "no", "cancel")
+  const normalizedMsg = message.trim().toLowerCase();
+  const isConfirmReply = /^(yes|yeah|yep|yup|ok|okay|confirm|approved?|proceed|do it|avunu|haa|ha)(\b|\s)/i.test(normalizedMsg);
+  const isRejectReply = /^(no|nope|cancel|abort|don't|dont|vaddu|nahi)(\b|\s)/i.test(normalizedMsg);
+
+  if (isConfirmReply || isRejectReply) {
+    const [pendingRows] = await pool.execute<CommandRow[]>(
+      `SELECT * FROM commands
+       WHERE user_id = ? AND requires_confirmation = 1 AND status IN ('pending', 'queued')
+       ORDER BY created_at DESC LIMIT 1`,
+      [userId]
+    );
+    const pendingCmd = pendingRows[0];
+    if (pendingCmd) {
+      const outcome = await confirmPendingCommand(userId, pendingCmd.id, isConfirmReply);
+      return {
+        conversationId,
+        commandId: pendingCmd.id,
+        userMessageId,
+        assistantMessageId: randomUUID(),
+        plan: {
+          detectedLanguage: 'en',
+          intent: pendingCmd.intent || 'confirm_command',
+          actionType: (pendingCmd.action_type || pendingCmd.tool_name || 'close_app') as ActionType,
+          target: pendingCmd.target ?? null,
+          parameters: {},
+          requiresConfirmation: false,
+          assistantReply: outcome.reply,
+          confidence: 1,
+        },
+        status: outcome.status,
+        requiresConfirmation: false,
+        assistantReply: outcome.reply,
+        executionData: 'executionData' in outcome ? outcome.executionData : undefined,
+        usedProvider: 'confirmation_handler',
+      };
+    }
+  }
 
   const [historyRows] = await pool.execute<RowDataPacket[]>(
     `SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY created_at DESC LIMIT 10`,
@@ -684,15 +754,16 @@ export async function confirmPendingCommand(userId: string, commandId: string, a
   if (!cmd) {
     throw new Error('Command not found.');
   }
-  if (cmd.confirmation_status !== 'pending') {
-    throw new Error(`Command is no longer awaiting confirmation (current: ${cmd.confirmation_status}).`);
+  const currentState = String(cmd.confirmation_status || cmd.status || '').toLowerCase();
+  if (!['pending', 'queued'].includes(currentState)) {
+    throw new Error(`Command is no longer awaiting confirmation (current: ${currentState || 'unknown'}).`);
   }
 
   if (!approved) {
     const cancelMsg = 'Action cancelled by user.';
     const cancelUpd = await buildSchemaAwareUpdate(
       'commands',
-      { confirmation_status: 'rejected', status: 'cancelled', result_message: cancelMsg },
+      { confirmation_status: 'rejected', confirmed: 0, status: 'cancelled', result_message: cancelMsg, result_summary: cancelMsg },
       'id = ?',
       [commandId]
     );
@@ -721,24 +792,42 @@ export async function confirmPendingCommand(userId: string, commandId: string, a
 
   const approveUpd = await buildSchemaAwareUpdate(
     'commands',
-    { confirmation_status: 'approved', status: 'executing' },
+    { confirmation_status: 'approved', confirmed: 1, status: 'executing' },
     'id = ?',
     [commandId]
   );
   if (approveUpd) await pool.execute(approveUpd.sql, approveUpd.values);
 
   const rawParams = cmd.parameters_json ?? cmd.tool_args ?? null;
-  const parsedParams =
+  let parsedParams: Record<string, unknown> =
     typeof rawParams === 'string'
       ? (JSON.parse(rawParams) as Record<string, unknown>)
       : rawParams || {};
 
   const resolvedActionType = (cmd.action_type || cmd.tool_name || 'chat_response') as ActionType;
+
+  // If the commands table did not store parameters_json/tool_args, re-resolve target parameters from raw_command
+  if (Object.keys(parsedParams).length === 0 && cmd.raw_command) {
+    const { settings, sites, apps } = await loadUserContext(userId);
+    const { plan } = await planUserCommand({
+      message: cmd.raw_command,
+      history: [],
+      provider: 'local_rule_engine',
+      model: settings.ai_model,
+      assistantName: settings.assistant_name,
+      language: settings.language,
+      sites,
+      apps,
+    });
+    const revalidated = validateAndEnrichPlan(plan, settings, sites, apps);
+    parsedParams = revalidated.enrichedParams;
+  }
+
   const execResult = await executeAllowedAction(
     userId,
     commandId,
     resolvedActionType,
-    cmd.target ?? null,
+    cmd.target ?? (parsedParams.displayName ? String(parsedParams.displayName) : null),
     parsedParams,
     'Confirmed action executed.',
     cmd.detected_language || 'en'

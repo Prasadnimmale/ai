@@ -43,6 +43,7 @@ interface Props {
   onChangeLanguage: (lang: 'en-US' | 'te-IN' | 'te-en') => void;
   onSendMessage: (text: string, inputMode: 'text' | 'voice') => Promise<void>;
   onConfirmCommand: (commandId: string, approved: boolean) => Promise<void>;
+  pendingConfirmation?: { commandId: string; message: string } | null;
   onToggleListening: () => void;
   onStopSpeaking: () => void;
   onClearVoiceError: () => void;
@@ -62,6 +63,7 @@ export function ChatWorkspace({
   onChangeLanguage,
   onSendMessage,
   onConfirmCommand,
+  pendingConfirmation,
   onToggleListening,
   onStopSpeaking,
   onClearVoiceError,
@@ -290,6 +292,40 @@ export function ChatWorkspace({
           </div>
         )}
       </div>
+
+      {/* Pending Confirmation Bar (always visible even if DB messages table omits intent_json) */}
+      {pendingConfirmation && (
+        <div className="mx-4 mb-2 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/40 bg-amber-950/50 px-4 py-2.5 sm:mx-6">
+          <div className="flex items-center gap-2 text-xs text-amber-200">
+            <ShieldAlert className="h-4 w-4 shrink-0 text-amber-400" />
+            <span>{pendingConfirmation.message}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={confirmingId === pendingConfirmation.commandId}
+              onClick={() => handleConfirm(pendingConfirmation.commandId, true)}
+              className="flex items-center gap-1.5 rounded-lg border border-emerald-400/40 bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/30 disabled:opacity-50"
+            >
+              {confirmingId === pendingConfirmation.commandId ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <CheckCircle2 className="h-3.5 w-3.5" />
+              )}
+              Approve &amp; Execute
+            </button>
+            <button
+              type="button"
+              disabled={confirmingId === pendingConfirmation.commandId}
+              onClick={() => handleConfirm(pendingConfirmation.commandId, false)}
+              className="flex items-center gap-1.5 rounded-lg border border-rose-400/40 bg-rose-500/20 px-3 py-1.5 text-xs font-semibold text-rose-300 hover:bg-rose-500/30 disabled:opacity-50"
+            >
+              <XCircle className="h-3.5 w-3.5" />
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Voice Error / Live Interim Transcript */}
       <div className="px-4 sm:px-6">

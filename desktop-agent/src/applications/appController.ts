@@ -108,38 +108,102 @@ export async function openApprovedFolder(params: {
   });
 }
 
+const KNOWN_PROCESS_MAP: Record<string, string[]> = {
+  notepad: ['Notepad.exe', 'notepad.exe'],
+  calculator: ['CalculatorApp.exe', 'Calculator.exe'],
+  calc: ['CalculatorApp.exe', 'Calculator.exe'],
+  vscode: ['Code.exe'],
+  'vs code': ['Code.exe'],
+  'visual studio code': ['Code.exe'],
+  chrome: ['chrome.exe'],
+  'google chrome': ['chrome.exe'],
+  edge: ['msedge.exe'],
+  'microsoft edge': ['msedge.exe'],
+  firefox: ['firefox.exe'],
+  'mysql workbench': ['MySQLWorkbench.exe'],
+  postman: ['Postman.exe'],
+  paint: ['mspaint.exe'],
+  mspaint: ['mspaint.exe'],
+  whatsapp: ['WhatsApp.exe'],
+  spotify: ['Spotify.exe'],
+  telegram: ['Telegram.exe'],
+  'task manager': ['Taskmgr.exe'],
+  'snipping tool': ['SnippingTool.exe'],
+  'command prompt': ['cmd.exe'],
+  cmd: ['cmd.exe'],
+  powershell: ['powershell.exe'],
+};
+
+function runTaskkill(args: string[]): Promise<{ ok: boolean; output: string }> {
+  return new Promise((resolve) => {
+    execFile('taskkill.exe', args, { windowsHide: true }, (err, stdout, stderr) => {
+      const output = (stderr || stdout || err?.message || '').trim();
+      resolve({ ok: !err, output });
+    });
+  });
+}
+
 export async function closeApprovedApplication(params: {
   displayName: string;
   processName?: string | null;
 }): Promise<{ success: boolean; message: string; error?: string }> {
-  if (!params.processName) {
+  const candidates: string[] = [];
+  if (params.processName && params.processName.trim()) {
+    candidates.push(params.processName.trim());
+  }
+
+  const key = params.displayName.trim().toLowerCase();
+  if (KNOWN_PROCESS_MAP[key]) {
+    for (const proc of KNOWN_PROCESS_MAP[key]) {
+      if (!candidates.includes(proc)) candidates.push(proc);
+    }
+  } else if (candidates.length === 0) {
+    const guessed = `${key.replace(/[^a-z0-9._-]/g, '')}.exe`;
+    if (guessed.length > 4) candidates.push(guessed);
+  }
+
+  if (candidates.length === 0) {
     return {
       success: false,
-      message: `No process name configured for ${params.displayName}.`,
-      error: 'Missing process_name in allowlist.',
+      message: `No Windows process name could be resolved for "${params.displayName}".`,
+      error: 'Unresolved process name',
     };
   }
 
-  const check = validateProcessName(params.processName);
-  if (!check.valid) {
-    return { success: false, message: check.reason || 'Blocked process close.', error: check.reason };
+  let lastError = '';
+  for (const proc of candidates) {
+    const check = validateProcessName(proc);
+    if (!check.valid) {
+      return { success: false, message: check.reason || 'Blocked process close.', error: check.reason };
+    }
+
+    // 1. Try graceful close first
+    const graceful = await runTaskkill(['/IM', proc, '/T']);
+    if (graceful.ok) {
+      return {
+        success: true,
+        message: `${params.displayName} (${proc}) closed successfully.`,
+      };
+    }
+
+    // 2. If process is running but requires /F (common for Chrome, VS Code, Notepad, Calculator), force close
+    if (!/not found/i.test(graceful.output)) {
+      const forced = await runTaskkill(['/F', '/IM', proc, '/T']);
+      if (forced.ok) {
+        return {
+          success: true,
+          message: `${params.displayName} (${proc}) closed successfully.`,
+        };
+      }
+      lastError = forced.output;
+    } else {
+      lastError = graceful.output;
+    }
   }
 
-  return new Promise((resolve) => {
-    execFile('taskkill.exe', ['/IM', params.processName!, '/T'], { windowsHide: true }, (err, stdout, stderr) => {
-      if (err) {
-        const detail = (stderr || stdout || err.message).trim();
-        resolve({
-          success: false,
-          message: `Could not close ${params.displayName}: ${detail}`,
-          error: detail,
-        });
-        return;
-      }
-      resolve({
-        success: true,
-        message: `${params.displayName} (${params.processName}) closed successfully.`,
-      });
-    });
-  });
+  return {
+    success: false,
+    message: `Could not close ${params.displayName}: ${lastError || 'Application does not appear to be running.'}`,
+    error: lastError || 'Process not running',
+  };
 }

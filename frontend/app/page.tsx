@@ -44,6 +44,10 @@ export default function JarvisAppPage() {
   const [sending, setSending] = useState(false);
   const [settingsBundle, setSettingsBundle] = useState<SettingsBundle | null>(null);
   const [stopFeedback, setStopFeedback] = useState<string | null>(null);
+  const [pendingConfirmation, setPendingConfirmation] = useState<{
+    commandId: string;
+    message: string;
+  } | null>(null);
 
   const { socketConnected, agentStatus, liveActivities } = useJarvisSocket(token);
 
@@ -119,6 +123,14 @@ export default function JarvisAppPage() {
         });
 
         setActiveConvId(res.conversationId);
+        if (res.requiresConfirmation && res.commandId) {
+          setPendingConfirmation({
+            commandId: res.commandId,
+            message: res.confirmationReason || res.assistantReply,
+          });
+        } else {
+          setPendingConfirmation(null);
+        }
         await loadConversation(res.conversationId);
         await refreshConversations();
 
@@ -159,6 +171,7 @@ export default function JarvisAppPage() {
   const speakRef = { current: voice.speak };
 
   async function handleConfirmCommand(commandId: string, approved: boolean) {
+    setPendingConfirmation(null);
     const res = await api.confirmCommand(commandId, approved);
     if (activeConvId) {
       await loadConversation(activeConvId);
@@ -428,6 +441,7 @@ export default function JarvisAppPage() {
                 onChangeLanguage={handleLanguageChange}
                 onSendMessage={handleSendMessage}
                 onConfirmCommand={handleConfirmCommand}
+                pendingConfirmation={pendingConfirmation}
                 onToggleListening={() => (voice.isListening ? voice.stopListening() : voice.startListening())}
                 onStopSpeaking={voice.stopSpeaking}
                 onClearVoiceError={voice.clearError}

@@ -82,6 +82,14 @@ export function startDesktopAgent(): Socket {
           });
           break;
 
+        case 'close_website':
+          outcome = await playwrightController.closeWebsite({
+            siteKey: String(task.parameters.siteKey || task.target || 'browser'),
+            displayName: String(task.parameters.displayName || task.target || 'Website'),
+            url: task.parameters.url ? String(task.parameters.url) : undefined,
+          });
+          break;
+
         case 'search_website':
           outcome = await playwrightController.searchWebsite({
             displayName: String(task.parameters.displayName || task.target || 'Website'),

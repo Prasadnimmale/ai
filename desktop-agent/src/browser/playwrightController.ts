@@ -151,6 +151,83 @@ class PlaywrightController {
     }
   }
 
+  public async closeWebsite(params: {
+    siteKey: string;
+    displayName: string;
+    url?: string;
+  }): Promise<{ success: boolean; message: string; data?: Record<string, unknown>; error?: string }> {
+    if (!this.browser || !this.browser.isConnected() || !this.context) {
+      return {
+        success: false,
+        message: `No open ${params.displayName} tab was found in the JARVIS browser.`,
+        error: 'Browser not active',
+      };
+    }
+
+    const pages = this.context.pages().filter((p) => !p.isClosed());
+    if (pages.length === 0) {
+      return {
+        success: false,
+        message: `No open ${params.displayName} tab was found.`,
+        error: 'No open tabs',
+      };
+    }
+
+    const key = params.siteKey.toLowerCase();
+    if (key === 'browser' || key === 'all tabs' || key === 'tab') {
+      await this.emergencyStop();
+      return {
+        success: true,
+        message: 'JARVIS browser closed successfully.',
+        data: { closedTabs: pages.length },
+      };
+    }
+
+    let expectedHost = '';
+    if (params.url) {
+      try {
+        expectedHost = new URL(params.url).hostname.replace(/^www\./, '').toLowerCase();
+      } catch {
+        expectedHost = '';
+      }
+    }
+
+    const matchingPages = pages.filter((p) => {
+      const currentUrl = p.url().toLowerCase();
+      if (expectedHost && currentUrl.includes(expectedHost)) return true;
+      return key.length >= 2 && currentUrl.includes(key);
+    });
+
+    if (matchingPages.length === 0) {
+      return {
+        success: false,
+        message: `No open ${params.displayName} tab was found in the JARVIS browser.`,
+        error: 'Matching tab not found',
+      };
+    }
+
+    for (const page of matchingPages) {
+      await page.close().catch(() => undefined);
+    }
+
+    // Close the browser window if no tabs remain
+    const remaining = this.context.pages().filter((p) => !p.isClosed());
+    if (remaining.length === 0) {
+      await this.browser.close().catch(() => undefined);
+      this.browser = null;
+      this.context = null;
+      this.activePage = null;
+    } else {
+      this.activePage = remaining[remaining.length - 1];
+    }
+
+    return {
+      success: true,
+      message: `${params.displayName} closed successfully.`,
+      data: { closedTabs: matchingPages.length, remainingTabs: remaining.length },
+    };
+  }
+
   public async emergencyStop(): Promise<void> {
     this.aborted = true;
     try {
