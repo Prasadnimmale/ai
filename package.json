@@ -1,0 +1,19 @@
+{
+  "name": "jarvis-ai-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "JARVIS – Personal AI Voice & Desktop Automation Assistant (Next.js, Node.js, Express, Socket.IO, MySQL, Playwright)",
+  "scripts": {
+    "install:all": "npm --prefix backend install && npm --prefix desktop-agent install && npm --prefix frontend install",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:agent": "npm --prefix desktop-agent run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build:backend": "npm --prefix backend run build",
+    "build:agent": "npm --prefix desktop-agent run build",
+    "build:frontend": "npm --prefix frontend run build",
+    "build:all": "npm run build:backend && npm run build:agent && npm run build:frontend",
+    "db:init": "npm --prefix backend run db:init",
+    "db:migrate": "npm --prefix backend run db:migrate",
+    "db:inspect": "npm --prefix backend run db:inspect"
+  }
+}

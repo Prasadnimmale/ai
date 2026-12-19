@@ -1,0 +1,171 @@
+import { Browser, BrowserContext, chromium, Page } from 'playwright';
+import { agentConfig } from '../config';
+import { validateHttpUrl } from '../security/allowlist';
+
+class PlaywrightController {
+  private browser: Browser | null = null;
+  private context: BrowserContext | null = null;
+  private activePage: Page | null = null;
+  private aborted = false;
+
+  public isBrowserActive(): boolean {
+    return Boolean(this.browser && this.browser.isConnected());
+  }
+
+  private async ensureBrowser(): Promise<BrowserContext> {
+    this.aborted = false;
+    if (!this.browser || !this.browser.isConnected()) {
+      this.browser = await chromium.launch({
+        headless: agentConfig.playwrightHeadless,
+        args: ['--start-maximized'],
+      });
+      this.context = await this.browser.newContext({ viewport: null });
+    }
+    if (!this.context) {
+      this.context = await this.browser.newContext({ viewport: null });
+    }
+    return this.context;
+  }
+
+  public async openWebsite(params: {
+    displayName: string;
+    url: string;
+  }): Promise<{ success: boolean; message: string; data?: Record<string, unknown>; error?: string }> {
+    const check = validateHttpUrl(params.url);
+    if (!check.valid) {
+      return { success: false, message: check.reason || 'Invalid URL', error: check.reason };
+    }
+
+    try {
+      const ctx = await this.ensureBrowser();
+      const page = await ctx.newPage();
+      this.activePage = page;
+      const response = await page.goto(params.url, { waitUntil: 'domcontentloaded', timeout: 25000 });
+      if (this.aborted) {
+        return { success: false, message: 'Navigation aborted by Emergency Stop.', error: 'Aborted' };
+      }
+      if (response && response.status() >= 400) {
+        return {
+          success: false,
+          message: `Failed to open ${params.displayName} (HTTP ${response.status()}).`,
+          error: `HTTP ${response.status()}`,
+          data: { url: page.url(), status: response.status() },
+        };
+      }
+      const title = await page.title();
+      return {
+        success: true,
+        message: `${params.displayName} opened successfully.`,
+        data: { url: page.url(), title },
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Browser navigation failed.';
+      return {
+        success: false,
+        message: `Could not open ${params.displayName}: ${msg}`,
+        error: msg,
+      };
+    }
+  }
+
+  public async searchWebsite(params: {
+    displayName: string;
+    url: string;
+    searchUrlTemplate?: string | null;
+    query: string;
+  }): Promise<{ success: boolean; message: string; data?: Record<string, unknown>; error?: string }> {
+    const encoded = encodeURIComponent(params.query.trim());
+    const targetUrl = params.searchUrlTemplate
+      ? params.searchUrlTemplate.replace('{query}', encoded)
+      : params.url;
+
+    const check = validateHttpUrl(targetUrl);
+    if (!check.valid) {
+      return { success: false, message: check.reason || 'Invalid search URL', error: check.reason };
+    }
+
+    try {
+      const ctx = await this.ensureBrowser();
+      const page = await ctx.newPage();
+      this.activePage = page;
+      await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 25000 });
+      if (this.aborted) {
+        return { success: false, message: 'Search aborted by Emergency Stop.', error: 'Aborted' };
+      }
+
+      const title = await page.title();
+      return {
+        success: true,
+        message: `Searched "${params.query}" on ${params.displayName} successfully.`,
+        data: { url: page.url(), title, query: params.query },
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Browser search failed.';
+      return {
+        success: false,
+        message: `Failed to search ${params.displayName}: ${msg}`,
+        error: msg,
+      };
+    }
+  }
+
+  public async readPublicPage(params: {
+    url: string;
+  }): Promise<{ success: boolean; message: string; data?: Record<string, unknown>; error?: string }> {
+    const check = validateHttpUrl(params.url);
+    if (!check.valid) {
+      return { success: false, message: check.reason || 'Invalid URL', error: check.reason };
+    }
+
+    try {
+      const ctx = await this.ensureBrowser();
+      const page = await ctx.newPage();
+      this.activePage = page;
+      await page.goto(params.url, { waitUntil: 'domcontentloaded', timeout: 25000 });
+      if (this.aborted) {
+        return { success: false, message: 'Page reading aborted by Emergency Stop.', error: 'Aborted' };
+      }
+
+      const title = await page.title();
+      const bodyText = await page.evaluate(() => (document.body?.innerText || '').replace(/\s+/g, ' ').trim());
+
+      // Respect CAPTCHA / anti-bot / login gates without bypassing
+      if (/captcha|verify you are human|unusual traffic|sign in to continue/i.test(bodyText.slice(0, 1200))) {
+        return {
+          success: false,
+          message: `Access gated by login or CAPTCHA on ${page.url()}. JARVIS respects website security and will not bypass it.`,
+          error: 'Website requires manual login or CAPTCHA verification.',
+          data: { url: page.url(), title },
+        };
+      }
+
+      const excerpt = bodyText.slice(0, 800);
+      return {
+        success: true,
+        message: `Page "${title || page.url()}": ${excerpt}${bodyText.length > 800 ? '...' : ''}`,
+        data: { url: page.url(), title, excerpt },
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to read page.';
+      return { success: false, message: `Could not read ${params.url}: ${msg}`, error: msg };
+    }
+  }
+
+  public async emergencyStop(): Promise<void> {
+    this.aborted = true;
+    try {
+      if (this.activePage && !this.activePage.isClosed()) {
+        await this.activePage.close().catch(() => undefined);
+      }
+      this.activePage = null;
+      if (this.browser) {
+        await this.browser.close().catch(() => undefined);
+      }
+    } finally {
+      this.browser = null;
+      this.context = null;
+    }
+  }
+}
+
+export const playwrightController = new PlaywrightController();
