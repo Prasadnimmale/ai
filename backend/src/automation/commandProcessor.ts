@@ -398,7 +398,7 @@ async function executeAllowedAction(
 
     return {
       status: 'failed',
-      reply: `Execution failed: ${result.error || result.message}`,
+      reply: result.message || `Execution failed: ${result.error || 'Unknown error'}`,
       error: result.error || result.message,
       data: result.data,
       executedBy: 'desktop_agent',

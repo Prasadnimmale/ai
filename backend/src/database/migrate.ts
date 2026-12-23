@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import mysql from 'mysql2/promise';
 import { env, validateDatabaseEnv } from '../config/env';
+import { buildMySqlConnectionOptions } from './connection';
 
 async function runMigrations() {
   validateDatabaseEnv();
@@ -17,14 +18,9 @@ async function runMigrations() {
   }
 
   console.log(`[DB Migrate] Connecting to MySQL database "${env.db.name}" at ${env.db.host}:${env.db.port}...`);
-  const connection = await mysql.createConnection({
-    host: env.db.host,
-    port: env.db.port,
-    user: env.db.user,
-    password: env.db.password,
-    database: env.db.name,
-    multipleStatements: true,
-  });
+  const connection = await mysql.createConnection(
+    buildMySqlConnectionOptions({ includeDatabase: true, multipleStatements: true })
+  );
 
   try {
     for (const file of files) {

@@ -73,12 +73,20 @@ function parseJsonPlan(rawText: string): StructuredActionPlan | null {
   }
 }
 
+function cleanApiKey(raw?: string): string {
+  return (raw || '').trim().replace(/^["']+|["']+$/g, '').trim();
+}
+
 function getOpenAIApiKey(): string {
-  return (process.env.OPENAI_API_KEY || env.ai.openaiApiKey || '').trim();
+  return cleanApiKey(process.env.OPENAI_API_KEY);
 }
 
 function getGeminiApiKey(): string {
-  return (process.env.GEMINI_API_KEY || env.ai.geminiApiKey || '').trim();
+  return cleanApiKey(process.env.GEMINI_API_KEY);
+}
+
+function isLikelyValidOpenAIKey(key: string): boolean {
+  return key.startsWith('sk-') && key.length >= 20 && !/\s/.test(key);
 }
 
 function resolveOpenAIModel(requestedModel?: string): string {
@@ -96,9 +104,14 @@ function resolveGeminiModel(requestedModel?: string): string {
 }
 
 function sanitizeProviderError(err: unknown): string {
+  const status = (err as { status?: number })?.status;
   const raw = err instanceof Error ? err.message : 'AI provider request failed';
-  // Redact anything resembling an API key just in case
-  return raw.replace(/(sk-[a-zA-Z0-9_-]+|AIza[a-zA-Z0-9_-]+)/g, '[REDACTED]');
+  // Redact anything resembling an API key or partial key fragment
+  const redacted = raw.replace(/(sk-[a-zA-Z0-9_.*-]+|AIza[a-zA-Z0-9_.*-]+|key_[a-zA-Z0-9_.*-]+)/gi, '[REDACTED]');
+  if (status === 401 || /\b401\b|incorrect api key|invalid api key/i.test(redacted)) {
+    return '401 Unauthorized — Invalid OpenAI API key. Please set a valid secret key starting with "sk-" in backend/.env.';
+  }
+  return redacted;
 }
 
 async function callOpenAI(
@@ -109,6 +122,9 @@ async function callOpenAI(
 ): Promise<StructuredActionPlan | null> {
   const apiKey = getOpenAIApiKey();
   if (!apiKey) return null;
+  if (!isLikelyValidOpenAIKey(apiKey)) {
+    throw new Error('401 Invalid OpenAI API key format (expected a valid OpenAI key starting with "sk-").');
+  }
 
   const client = new OpenAI({ apiKey });
   const targetModel = resolveOpenAIModel(model);
@@ -224,6 +240,17 @@ export async function testAiProviderConnection(
         latencyMs: Date.now() - start,
         message: 'OPENAI_API_KEY is not configured in backend/.env.',
         error: 'Missing OPENAI_API_KEY',
+      };
+    }
+    if (!isLikelyValidOpenAIKey(apiKey)) {
+      return {
+        connected: false,
+        provider,
+        model,
+        latencyMs: Date.now() - start,
+        message:
+          'Invalid OPENAI_API_KEY format in backend/.env. Valid OpenAI secret keys start with "sk-" (from https://platform.openai.com/api-keys).',
+        error: 'Invalid OPENAI_API_KEY format',
       };
     }
 
@@ -403,20 +430,26 @@ export async function planUserCommand(options: {
 }
 
 export function getAiServiceStatus() {
-  const openaiConfigured = Boolean(getOpenAIApiKey());
-  const geminiConfigured = Boolean(getGeminiApiKey());
+  const openaiKey = getOpenAIApiKey();
+  const geminiKey = getGeminiApiKey();
+  const openaiConfigured = Boolean(openaiKey);
+  const openaiKeyValidFormat = isLikelyValidOpenAIKey(openaiKey);
+  const geminiConfigured = Boolean(geminiKey);
+  const geminiKeyValidFormat = geminiKey.startsWith('AIza') && geminiKey.length >= 20;
   return {
     localEngineAvailable: true,
     openaiConfigured,
+    openaiKeyValidFormat,
     geminiConfigured,
+    geminiKeyValidFormat,
     activeDefaultProvider:
-      env.ai.defaultProvider === 'openai' && openaiConfigured
+      env.ai.defaultProvider === 'openai' && openaiKeyValidFormat
         ? 'openai'
-        : env.ai.defaultProvider === 'gemini' && geminiConfigured
+        : env.ai.defaultProvider === 'gemini' && geminiKeyValidFormat
         ? 'gemini'
-        : geminiConfigured
+        : geminiKeyValidFormat
         ? 'gemini'
-        : openaiConfigured
+        : openaiKeyValidFormat
         ? 'openai'
         : 'local_rule_engine',
     defaultOpenaiModel: resolveOpenAIModel(),

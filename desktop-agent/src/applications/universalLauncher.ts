@@ -170,6 +170,7 @@ export async function executeUniversalLaunch(params: {
   query: string;
   webFallbackUrl?: string | null;
   webFallbackName?: string | null;
+  suggestedWebsites?: string[];
 }): Promise<UniversalLaunchResult> {
   const query = params.query.trim();
   if (!query) {
@@ -209,6 +210,17 @@ export async function executeUniversalLaunch(params: {
       }
       return webRes;
     }
+  }
+
+  // Combine closest Windows app suggestions + closest website suggestions
+  const mergedSuggestions = [...new Set([...(params.suggestedWebsites || []), ...discovery.suggestions])].slice(0, 4);
+  if (mergedSuggestions.length > 0) {
+    return {
+      success: false,
+      message: `Target "${query}" was not found. Did you mean: ${mergedSuggestions.join(', ')}? Say "Open ${mergedSuggestions[0]}" or provide an exact domain.`,
+      error: `Target "${query}" not found`,
+      data: { suggestions: mergedSuggestions },
+    };
   }
 
   return {

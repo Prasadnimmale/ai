@@ -13,4 +13,5 @@ export const agentConfig = {
   platform: process.platform,
   approvedProjectDir: path.resolve(process.env.APPROVED_PROJECT_DIR || path.resolve(__dirname, '../..')),
   playwrightHeadless: process.env.PLAYWRIGHT_HEADLESS === 'true',
+  openInSystemBrowser: process.env.OPEN_IN_SYSTEM_BROWSER !== 'false',
 };

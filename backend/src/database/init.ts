@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import mysql from 'mysql2/promise';
 import { env, validateDatabaseEnv } from '../config/env';
+import { buildMySqlConnectionOptions } from './connection';
 
 async function initializeDatabase() {
   validateDatabaseEnv();
@@ -9,13 +10,9 @@ async function initializeDatabase() {
   const sql = fs.readFileSync(schemaPath, 'utf8');
 
   console.log(`[DB Init] Connecting to MySQL at ${env.db.host}:${env.db.port} as ${env.db.user}...`);
-  const connection = await mysql.createConnection({
-    host: env.db.host,
-    port: env.db.port,
-    user: env.db.user,
-    password: env.db.password,
-    multipleStatements: true,
-  });
+  const connection = await mysql.createConnection(
+    buildMySqlConnectionOptions({ includeDatabase: false, multipleStatements: true })
+  );
 
   try {
     await connection.query(sql);

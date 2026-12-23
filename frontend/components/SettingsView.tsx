@@ -236,21 +236,35 @@ export function SettingsView({ availableVoices, onSettingsChanged }: Props) {
           <div className="flex items-center gap-2 text-[11px]">
             <span
               className={`rounded-full px-2.5 py-0.5 font-semibold ${
-                bundle.aiServiceStatus.openaiConfigured
+                bundle.aiServiceStatus.openaiConfigured && bundle.aiServiceStatus.openaiKeyValidFormat !== false
                   ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/30'
+                  : bundle.aiServiceStatus.openaiConfigured
+                  ? 'bg-amber-500/15 text-amber-300 border border-amber-400/30'
                   : 'bg-slate-800 text-slate-400 border border-slate-700'
               }`}
             >
-              OpenAI: {bundle.aiServiceStatus.openaiConfigured ? 'Configured' : 'Not Set'}
+              OpenAI:{' '}
+              {bundle.aiServiceStatus.openaiConfigured
+                ? bundle.aiServiceStatus.openaiKeyValidFormat === false
+                  ? 'Invalid Key (needs sk-...)'
+                  : 'Configured'
+                : 'Not Set'}
             </span>
             <span
               className={`rounded-full px-2.5 py-0.5 font-semibold ${
-                bundle.aiServiceStatus.geminiConfigured
+                bundle.aiServiceStatus.geminiConfigured && bundle.aiServiceStatus.geminiKeyValidFormat !== false
                   ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/30'
+                  : bundle.aiServiceStatus.geminiConfigured
+                  ? 'bg-amber-500/15 text-amber-300 border border-amber-400/30'
                   : 'bg-slate-800 text-slate-400 border border-slate-700'
               }`}
             >
-              Gemini: {bundle.aiServiceStatus.geminiConfigured ? 'Configured' : 'Not Set'}
+              Gemini:{' '}
+              {bundle.aiServiceStatus.geminiConfigured
+                ? bundle.aiServiceStatus.geminiKeyValidFormat === false
+                  ? 'Invalid Key (needs AIza...)'
+                  : 'Configured'
+                : 'Not Set'}
             </span>
           </div>
         </div>
@@ -307,7 +321,9 @@ export function SettingsView({ availableVoices, onSettingsChanged }: Props) {
               placeholder={
                 s.ai_provider === 'local_rule_engine'
                   ? 'Not required for local fallback'
-                  : 'Paste key (stored securely in backend/.env)'
+                  : s.ai_provider === 'gemini'
+                  ? 'Paste Gemini key starting with AIza...'
+                  : 'Paste OpenAI secret key starting with sk-...'
               }
               className="w-full rounded-xl border border-slate-700 bg-slate-950/80 px-3.5 py-2 text-sm text-white placeholder-slate-500 outline-none focus:border-cyan-400 disabled:opacity-45"
             />

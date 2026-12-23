@@ -1,6 +1,62 @@
+import { spawn } from 'child_process';
+import fs from 'fs';
+import path from 'path';
 import { Browser, BrowserContext, chromium, Page } from 'playwright';
 import { agentConfig } from '../config';
 import { validateHttpUrl } from '../security/allowlist';
+
+function findInstalledChromeExe(): string | null {
+  const candidates = [
+    path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    path.join(process.env.LOCALAPPDATA || '', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+  ];
+  for (const candidate of candidates) {
+    if (candidate && fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function openUrlInExistingChrome(url: string): Promise<{ ok: boolean; browser: string; error?: string }> {
+  return new Promise((resolve) => {
+    const chromeExe = findInstalledChromeExe();
+    const command = chromeExe || 'explorer.exe';
+    const browserName = chromeExe ? 'Google Chrome' : 'default browser';
+
+    try {
+      const child = spawn(command, [url], {
+        detached: true,
+        stdio: 'ignore',
+        shell: false,
+        windowsHide: false,
+      });
+
+      let settled = false;
+      child.once('error', (err) => {
+        if (!settled) {
+          settled = true;
+          resolve({ ok: false, browser: browserName, error: err.message });
+        }
+      });
+
+      setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          child.unref();
+          resolve({ ok: true, browser: browserName });
+        }
+      }, 300);
+    } catch (err) {
+      resolve({
+        ok: false,
+        browser: browserName,
+        error: err instanceof Error ? err.message : 'Failed to open URL',
+      });
+    }
+  });
+}
 
 class PlaywrightController {
   private browser: Browser | null = null;
@@ -32,8 +88,25 @@ class PlaywrightController {
     url: string;
   }): Promise<{ success: boolean; message: string; data?: Record<string, unknown>; error?: string }> {
     const check = validateHttpUrl(params.url);
-    if (!check.valid) {
+    if (!check.valid || !check.parsed) {
       return { success: false, message: check.reason || 'Invalid URL', error: check.reason };
+    }
+
+    // Open directly as a new tab in the user's existing Chrome window (no separate Chromium window)
+    if (agentConfig.openInSystemBrowser && process.platform === 'win32') {
+      const res = await openUrlInExistingChrome(check.parsed.toString());
+      if (res.ok) {
+        return {
+          success: true,
+          message: `${params.displayName} opened in your ${res.browser}.`,
+          data: { url: check.parsed.toString(), mode: 'system_browser' },
+        };
+      }
+      return {
+        success: false,
+        message: `Could not open ${params.displayName} in ${res.browser}: ${res.error}`,
+        error: res.error,
+      };
     }
 
     try {
@@ -80,8 +153,25 @@ class PlaywrightController {
       : params.url;
 
     const check = validateHttpUrl(targetUrl);
-    if (!check.valid) {
+    if (!check.valid || !check.parsed) {
       return { success: false, message: check.reason || 'Invalid search URL', error: check.reason };
+    }
+
+    // Open search results directly as a new tab in the user's existing Chrome window
+    if (agentConfig.openInSystemBrowser && process.platform === 'win32') {
+      const res = await openUrlInExistingChrome(check.parsed.toString());
+      if (res.ok) {
+        return {
+          success: true,
+          message: `Searched "${params.query}" on ${params.displayName} in your ${res.browser}.`,
+          data: { url: check.parsed.toString(), query: params.query, mode: 'system_browser' },
+        };
+      }
+      return {
+        success: false,
+        message: `Failed to search ${params.displayName}: ${res.error}`,
+        error: res.error,
+      };
     }
 
     try {
@@ -159,7 +249,9 @@ class PlaywrightController {
     if (!this.browser || !this.browser.isConnected() || !this.context) {
       return {
         success: false,
-        message: `No open ${params.displayName} tab was found in the JARVIS browser.`,
+        message: agentConfig.openInSystemBrowser
+          ? `${params.displayName} was opened in your main Chrome window. Press Ctrl+W to close that tab, or say "Close Chrome" to close Chrome.`
+          : `No open ${params.displayName} tab was found in the JARVIS browser.`,
         error: 'Browser not active',
       };
     }

@@ -127,6 +127,9 @@ export function startDesktopAgent(): Socket {
             query: String(task.parameters.query || task.target || ''),
             webFallbackUrl: task.parameters.webFallbackUrl ? String(task.parameters.webFallbackUrl) : null,
             webFallbackName: task.parameters.webFallbackName ? String(task.parameters.webFallbackName) : null,
+            suggestedWebsites: Array.isArray(task.parameters.suggestedWebsites)
+              ? task.parameters.suggestedWebsites.map(String)
+              : undefined,
           });
           break;
 

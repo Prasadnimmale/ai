@@ -17,7 +17,7 @@ export interface DiscoveredTarget {
 export type DiscoveryResult =
   | { status: 'found'; target: DiscoveredTarget }
   | { status: 'ambiguous'; matches: DiscoveredTarget[] }
-  | { status: 'not_found' };
+  | { status: 'not_found'; suggestions: string[] };
 
 const SYNONYM_MAP: Record<string, string[]> = {
   chrome: ['google chrome', 'chrome'],
@@ -256,6 +256,25 @@ export async function getDiscoveredApplications(forceRefresh = false): Promise<D
   return unique;
 }
 
+function levenshteinDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  const prev = new Array<number>(n + 1);
+  const curr = new Array<number>(n + 1);
+  for (let j = 0; j <= n; j += 1) prev[j] = j;
+  for (let i = 1; i <= m; i += 1) {
+    curr[0] = i;
+    for (let j = 1; j <= n; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    for (let j = 0; j <= n; j += 1) prev[j] = curr[j];
+  }
+  return prev[n];
+}
+
 function scoreTarget(query: string, candidate: DiscoveredTarget): number {
   const qNorm = normalize(query);
   const aliases = SYNONYM_MAP[qNorm] || [qNorm];
@@ -271,6 +290,15 @@ function scoreTarget(query: string, candidate: DiscoveredTarget): number {
       best = Math.max(best, 80);
     } else if (alias.length >= 4 && cNorm.includes(alias)) {
       best = Math.max(best, 70);
+    } else if (alias.length >= 4 && cNorm.length >= 4) {
+      // Reusable typo tolerance for Windows application names (e.g. "chorme" -> "chrome", "notpad" -> "notepad")
+      const dist = levenshteinDistance(alias, cNorm);
+      const maxLen = Math.max(alias.length, cNorm.length);
+      const sim = 1 - dist / maxLen;
+      const maxAllowedDist = maxLen >= 6 ? 2 : 1;
+      if (dist <= maxAllowedDist && sim >= 0.72) {
+        best = Math.max(best, 76);
+      }
     }
   }
 
@@ -292,7 +320,27 @@ export async function resolveWindowsTarget(query: string): Promise<DiscoveryResu
     .sort((a, b) => b.score - a.score);
 
   if (scored.length === 0) {
-    return { status: 'not_found' };
+    // Compute closest matching Windows app suggestions when target is unknown
+    const qNorm = normalize(query);
+    const seenNames = new Set<string>();
+    const suggestions = index
+      .map((target) => {
+        const dist = levenshteinDistance(qNorm, target.normalizedName);
+        const sim = 1 - dist / Math.max(qNorm.length, target.normalizedName.length, 1);
+        return { name: target.name, sim };
+      })
+      .filter((item) => item.sim >= 0.45)
+      .sort((a, b) => b.sim - a.sim)
+      .filter((item) => {
+        const k = item.name.toLowerCase();
+        if (seenNames.has(k)) return false;
+        seenNames.add(k);
+        return true;
+      })
+      .slice(0, 3)
+      .map((item) => item.name);
+
+    return { status: 'not_found', suggestions };
   }
 
   const topScore = scored[0].score;

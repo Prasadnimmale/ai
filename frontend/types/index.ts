@@ -51,7 +51,9 @@ export interface AgentStatus {
 export interface AiServiceStatus {
   localEngineAvailable: boolean;
   openaiConfigured: boolean;
+  openaiKeyValidFormat?: boolean;
   geminiConfigured: boolean;
+  geminiKeyValidFormat?: boolean;
   defaultOpenaiModel: string;
   defaultGeminiModel: string;
 }

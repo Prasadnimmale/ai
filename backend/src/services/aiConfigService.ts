@@ -1,17 +1,36 @@
 import fs from 'fs';
 import { BACKEND_ENV_PATH, env } from '../config/env';
+import { AppError } from '../middleware/errorHandler';
 
 function upsertEnvVariable(content: string, key: string, value: string): string {
-  // Sanitize newlines to prevent env file injection
+  // Sanitize newlines to prevent env file injection and remove any duplicate lines for the same key
   const safeValue = value.replace(/[\r\n]/g, '').trim();
   const line = `${key}=${safeValue}`;
-  const regex = new RegExp(`^${key}=.*$`, 'm');
+  const lines = content.split(/\r?\n/);
+  let replaced = false;
+  const result: string[] = [];
 
-  if (regex.test(content)) {
-    return content.replace(regex, line);
+  for (const existing of lines) {
+    if (new RegExp(`^\\s*${key}\\s*=`).test(existing)) {
+      if (!replaced) {
+        result.push(line);
+        replaced = true;
+      }
+      // Drop any duplicate occurrences of the same key so old values can never shadow new ones
+    } else {
+      result.push(existing);
+    }
   }
-  const suffix = content.length > 0 && !content.endsWith('\n') ? '\n' : '';
-  return `${content}${suffix}${line}\n`;
+
+  if (!replaced) {
+    if (result.length > 0 && result[result.length - 1] !== '') {
+      result.push(line);
+    } else {
+      result.splice(result.length - 1, 0, line);
+    }
+  }
+
+  return result.join('\n');
 }
 
 export function saveAiProviderEnvConfig(params: {
@@ -19,14 +38,33 @@ export function saveAiProviderEnvConfig(params: {
   model?: string;
   apiKey?: string;
 }): void {
+  const trimmedKey = params.apiKey?.trim().replace(/^["']+|["']+$/g, '').trim();
+  const trimmedModel = params.model?.trim();
+
+  // Reject mismatched or invalid provider key prefixes before touching backend/.env
+  if (params.provider === 'openai' && trimmedKey) {
+    if (!trimmedKey.startsWith('sk-') || trimmedKey.length < 20 || /\s/.test(trimmedKey)) {
+      throw new AppError(
+        'Invalid OpenAI API key format. OpenAI secret keys must start with "sk-" (from https://platform.openai.com/api-keys). Keys starting with "key_" or "AIza" are not valid OpenAI keys.',
+        400
+      );
+    }
+  }
+
+  if (params.provider === 'gemini' && trimmedKey) {
+    if (trimmedKey.startsWith('sk-') || trimmedKey.startsWith('key_') || trimmedKey.length < 20 || /\s/.test(trimmedKey)) {
+      throw new AppError(
+        'Invalid Google Gemini API key format. Gemini API keys start with "AIza" (from https://aistudio.google.com/apikey).',
+        400
+      );
+    }
+  }
+
   let content = fs.existsSync(BACKEND_ENV_PATH) ? fs.readFileSync(BACKEND_ENV_PATH, 'utf8') : '';
 
   content = upsertEnvVariable(content, 'AI_PROVIDER', params.provider);
   process.env.AI_PROVIDER = params.provider;
   env.ai.defaultProvider = params.provider;
-
-  const trimmedKey = params.apiKey?.trim();
-  const trimmedModel = params.model?.trim();
 
   if (params.provider === 'openai') {
     if (trimmedKey) {

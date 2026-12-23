@@ -1,5 +1,5 @@
 // Load and validate environment configuration BEFORE importing database or route modules
-import { env, validateDatabaseEnv } from './config/env';
+import { env, logAiProviderStartupStatus, validateDatabaseEnv } from './config/env';
 import http from 'http';
 import express from 'express';
 import cors from 'cors';
@@ -86,6 +86,7 @@ app.use(errorHandler);
 
 try {
   validateDatabaseEnv();
+  logAiProviderStartupStatus();
 } catch (err) {
   console.error(`[Startup Error] ${err instanceof Error ? err.message : err}`);
   process.exit(1);

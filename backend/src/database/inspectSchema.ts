@@ -1,5 +1,6 @@
 import mysql from 'mysql2/promise';
-import { env, validateDatabaseEnv } from '../config/env';
+import { validateDatabaseEnv } from '../config/env';
+import { buildMySqlConnectionOptions } from './connection';
 
 const EXPECTED_COLUMNS: Record<string, string[]> = {
   users: ['id', 'name', 'email', 'password_hash', 'role', 'created_at', 'updated_at'],
@@ -61,13 +62,7 @@ const EXPECTED_COLUMNS: Record<string, string[]> = {
 
 async function inspectSchema() {
   validateDatabaseEnv();
-  const conn = await mysql.createConnection({
-    host: env.db.host,
-    port: env.db.port,
-    user: env.db.user,
-    password: env.db.password,
-    database: env.db.name,
-  });
+  const conn = await mysql.createConnection(buildMySqlConnectionOptions({ includeDatabase: true }));
 
   try {
     const [rows] = await conn.query<mysql.RowDataPacket[]>(

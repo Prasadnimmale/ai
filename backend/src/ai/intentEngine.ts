@@ -1,5 +1,5 @@
 import { StructuredActionPlan } from '../types';
-import { extractExplicitUrl, matchKnownWebsite } from './websiteCatalog';
+import { extractExplicitUrl, matchKnownWebsite, suggestClosestWebsites } from './websiteCatalog';
 
 export interface ApprovedSiteRecord {
   site_key: string;
@@ -64,10 +64,18 @@ export function detectLanguage(text: string): 'en' | 'te-en' | 'te' {
 }
 
 function stripWakeWord(text: string): string {
-  return text
-    .trim()
-    .replace(/^(hey\s+|hi\s+|ok\s+|okay\s+|hello\s+)?jarvis[,:\s-]*/i, '')
+  let cleaned = text.trim();
+  // Strip optional wake word ("hey jarvis", "ok jarvis", "jarvis,")
+  cleaned = cleaned.replace(/^(?:hey\s+|hi\s+|ok\s+|okay\s+|hello\s+)?jarvis[,:\s-]*/i, '').trim();
+  // Strip conversational lead-ins when followed by an actual command (e.g. "hey open whatsapp", "can you open chrome")
+  cleaned = cleaned
+    .replace(
+      /^(?:(?:hey|hi|hello|ok|okay|yo|bro|bhai|anna|please|pls)\s+)+(?=(?:open|launch|start|run|show|close|closed|quit|exit|search|find|play|stop|tell|what|read|check|bring\s+up|go\s+to|visit|navigate|kholo|teruvu|తెరువు|खोलो)\b|[a-z0-9\s]+\s+(?:open|start|launch|close|closed|kholo|teruvu|bandh|chey))/i,
+      ''
+    )
+    .replace(/^(?:can\s+you|could\s+you|would\s+you|will\s+you|i\s+want\s+to|i\s+need\s+to)\s+(?:please\s+)?/i, '')
     .trim();
+  return cleaned;
 }
 
 function matchSite(text: string, sites: ApprovedSiteRecord[]): ApprovedSiteRecord | undefined {
@@ -558,7 +566,7 @@ function extractUniversalLaunchTarget(cleaned: string): string | null {
       };
     }
 
-    // 8d. Universal dynamic Windows application / tool / folder / hybrid app (WhatsApp, Spotify, Chrome, Edge, MySQL Workbench, Postman, Control Panel, Task Manager, Downloads, CMD, PowerShell, etc.)
+    // 8d. Universal dynamic Windows application / tool / folder / hybrid app
     return {
       detectedLanguage,
       intent: 'universal_launch',
@@ -568,6 +576,7 @@ function extractUniversalLaunchTarget(cleaned: string): string | null {
         query: universalTarget,
         webFallbackUrl: knownSite?.url || null,
         webFallbackName: knownSite?.displayName || null,
+        suggestedWebsites: suggestClosestWebsites(universalTarget, 3),
       },
       requiresConfirmation: false,
       assistantReply:
